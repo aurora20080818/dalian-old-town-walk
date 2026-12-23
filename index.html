@@ -3011,7 +3011,8 @@ PTS.forEach((pt, idx) => {
 });
 
 function paintPin(el, id){
-  const src = NEWP[id] || ((COMPARE_CARDS.find(c => c.station === id) || {}).src);
+  const latestCurrent = [...SPLIT_PHOTOS].reverse().find(photo => photo.station === id && photo.newSrc);
+  const src = NEWP[id] || (latestCurrent && latestCurrent.newSrc) || ((COMPARE_CARDS.find(c => c.station === id) || {}).src);
   if(src){
     el.classList.add('has');
     el.classList.toggle('archive', !NEWP[id]);
