@@ -2985,6 +2985,14 @@ const byId = id => PHOTOS.filter(p => p.station === id);
 
 /* ---------- 新照片：存本机浏览器 ---------- */
 const KEY = id => 'dut_newphoto_' + id;
+/* 清理此前误存的俄罗斯风情街异常上传图，让地图恢复线上默认对比图。只执行一次。 */
+const PHOTO_CLEANUP_KEY = 'dut_newphoto_cleanup_v1';
+try{
+  if(!localStorage.getItem(PHOTO_CLEANUP_KEY)){
+    localStorage.removeItem(KEY('russian'));
+    localStorage.setItem(PHOTO_CLEANUP_KEY, '1');
+  }
+}catch(e){}
 const BUILTIN_NEW = {dongguan:"assets/map-img-23.jpg"};
 const NEWP = {};
 STATIONS.forEach(s => { try { const v = localStorage.getItem(KEY(s.id)); if(v) NEWP[s.id] = v; } catch(e){} });
