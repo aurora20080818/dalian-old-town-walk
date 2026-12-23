@@ -2782,7 +2782,12 @@ html[data-theme="light"]{--switch-bg:rgba(247,250,242,.93);--switch-border:rgba(
   const template=document.getElementById(preferred==='dark'?'theme-dark-template':'theme-light-template');
   if(preferred!==root.dataset.theme){
     const active=document.getElementById('theme-active');
-    if(template&&active){active.replaceWith(template.content.firstElementChild.cloneNode(true));root.dataset.theme=preferred;}
+    if(template&&active){
+      const replacement=template.content.firstElementChild.cloneNode(true);
+      replacement.id='theme-active';
+      active.replaceWith(replacement);
+      root.dataset.theme=preferred;
+    }
   }
 })();
 </script><style id="station-literary-style">
