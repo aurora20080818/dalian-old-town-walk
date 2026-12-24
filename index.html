@@ -2868,7 +2868,7 @@ html[data-theme="dark"] .station-note p{color:#c0c8bc}
       </div>
       <div class="mapscroll" id="mapscroll">
         <div class="map" id="map">
-          <img class="base" src="assets/map-img-00.webp" fetchpriority="high" decoding="async" alt="大连老城街道地图，覆盖大连站、中山广场、俄罗斯风情街与东关街">
+          <img class="base progressive-image" src="assets/thumbs/map-img-00.jpg" data-full-src="assets/map-img-00.webp" fetchpriority="high" decoding="async" alt="大连老城街道地图，覆盖大连站、中山广场、俄罗斯风情街与东关街">
           <svg class="routesvg" id="routesvg"></svg>
           <div class="legend">
             <span><i class="sw"></i>步行路线</span>
@@ -2983,6 +2983,95 @@ const MAPSIZE = [1800, 1278];
 const LEGS = [{"m":1354,"min":18},{"m":1007,"min":13},{"m":1892,"min":25}];
 const byId = id => PHOTOS.filter(p => p.station === id);
 
+
+/* ---------- 渐进式图像加载：先缩略图，再按顺序补齐原图 ---------- */
+const progressiveJobs = [];
+const progressivePending = [];
+let progressiveStarted = false;
+let progressivePumping = false;
+let progressiveSerial = 0;
+function thumbFor(src){
+  if(!src || /^(data:|blob:|https?:)/i.test(src)) return src;
+  const match = src.match(/^(.+\/)([^/]+)\.(jpg|jpeg|png|webp)$/i);
+  return match ? match[1] + 'thumbs/' + match[2] + '.jpg' : src;
+}
+function waitForThumbnail(job){
+  return new Promise(resolve => {
+    const probe = job.el;
+    let settled = false;
+    let timer = 0;
+    const done = () => { if(settled) return; settled = true; clearTimeout(timer); resolve(); };
+    probe.addEventListener('load', done, {once:true});
+    probe.addEventListener('error', done, {once:true});
+    timer = setTimeout(done, 15000);
+    if(probe.complete && (probe.naturalWidth || job.thumb === job.fullSrc)) done();
+  });
+}
+function queueProgressiveFull(job){
+  if(job.queued || job.done) return;
+  job.queued = true;
+  progressivePending.push(job);
+  pumpProgressiveFull();
+}
+function loadProgressiveFull(job){
+  return new Promise(resolve => {
+    const image = job.el;
+    let settled = false;
+    let timer = 0;
+    const finish = success => {
+      if(settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if(success && image.dataset.progressiveToken === job.token) image.classList.add('is-full');
+      job.done = true;
+      resolve();
+    };
+    if(image.dataset.progressiveToken !== job.token){ finish(false); return; }
+    image.addEventListener('load', () => finish(true), {once:true});
+    image.addEventListener('error', () => finish(false), {once:true});
+    timer = setTimeout(() => finish(false), 30000);
+    image.src = job.fullSrc;
+    if(image.complete && image.naturalWidth) finish(true);
+  });
+}
+async function pumpProgressiveFull(){
+  if(progressivePumping) return;
+  progressivePumping = true;
+  while(progressivePending.length){
+    const job = progressivePending.shift();
+    await loadProgressiveFull(job);
+  }
+  progressivePumping = false;
+}
+function registerProgressiveImage(el, fullSrc){
+  if(!el || !fullSrc) return;
+  if(el.dataset.progressiveToken && el.dataset.fullSrc === fullSrc) return;
+  const token = String(++progressiveSerial);
+  const thumb = thumbFor(fullSrc);
+  el.dataset.fullSrc = fullSrc;
+  el.dataset.progressiveToken = token;
+  el.classList.add('progressive-image');
+  el.loading = 'eager';
+  el.src = thumb;
+  const job = {el, fullSrc, thumb, token, queued:false, done:false};
+  if(progressiveStarted) waitForThumbnail(job).then(() => queueProgressiveFull(job));
+  else progressiveJobs.push(job);
+}
+function registerProgressiveImages(root){
+  if(!root) return;
+  root.querySelectorAll('img[data-full-src]').forEach(img => registerProgressiveImage(img, img.dataset.fullSrc));
+}
+async function startProgressiveLoading(){
+  let covered = 0;
+  while(covered < progressiveJobs.length){
+    const batch = progressiveJobs.slice(covered);
+    await Promise.all(batch.map(waitForThumbnail));
+    covered += batch.length;
+  }
+  progressiveStarted = true;
+  progressiveJobs.forEach(queueProgressiveFull);
+}
+
 /* ---------- 新照片：存本机浏览器 ---------- */
 const KEY = id => 'dut_newphoto_' + id;
 /* 清理此前误存的俄罗斯风情街异常上传图，让地图恢复线上默认对比图。只执行一次。 */
@@ -3030,12 +3119,19 @@ function paintPin(el, id){
     el.classList.add('has');
     el.classList.toggle('archive', !NEWP[id]);
     el.classList.remove('ph');
-    el.style.backgroundImage = 'url("' + src + '")';
+    el.style.backgroundImage='';
     el.innerHTML='';
+    const photo = document.createElement('img');
+    photo.alt = '';
+    photo.setAttribute('aria-hidden', 'true');
+    photo.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit;pointer-events:none';
+    registerProgressiveImage(photo, src);
+    el.appendChild(photo);
   } else {
     el.classList.add('ph');
     el.classList.remove('has','archive');
     el.style.backgroundImage='';
+    el.dataset.progressiveToken='';
     el.innerHTML='<span>＋</span>';
   }
   if(el.dataset.idx){
@@ -3219,7 +3315,7 @@ PHOTOS.forEach((p, index) => {
   b.type = 'button';
   b.setAttribute('aria-expanded', String(index === 0));
   b.setAttribute('aria-label', '历史照片 ' + photoNumber(index) + '，' + p.year + ' 年，' + p.caption + '。点击展开，再点放大');
-  b.innerHTML = '<img src="' + p.src + '" alt="' + p.caption + '" loading="lazy" decoding="async">' +
+  b.innerHTML = '<img class="progressive-image" src="' + thumbFor(p.src) + '" data-full-src="' + p.src + '" alt="' + p.caption + '" loading="eager" decoding="async">' +
     '<span class="archive-number">' + photoNumber(index) + '</span>' +
     '<span class="archive-photo-caption"><span class="archive-photo-year">' + p.year + '</span><strong>' + p.caption + '</strong><span class="archive-photo-action">再次轻点，查看影像细节　↗</span></span>';
   b.addEventListener('pointerenter', () => b.classList.add('is-preview'));
@@ -3234,6 +3330,7 @@ PHOTOS.forEach((p, index) => {
     }
   });
   thumbs.appendChild(b);
+  registerProgressiveImages(b);
 });
 const compareGrid = document.getElementById('compareGrid');
 document.getElementById('count').textContent =
@@ -3255,7 +3352,7 @@ function renderCurrentFilmstrip(){
     card.className = 'thumb' + (index === 0 ? ' is-active' : '');
     card.setAttribute('aria-expanded', String(index === 0));
     card.setAttribute('aria-label', '现场照片 ' + photoNumber(index) + '，' + photo.title + '。点击展开，再点放大');
-    card.innerHTML = '<img src="' + photo.src + '" alt="' + photo.title + '" loading="lazy" decoding="async">' +
+    card.innerHTML = '<img class="progressive-image" src="' + thumbFor(photo.src) + '" data-full-src="' + photo.src + '" alt="' + photo.title + '" loading="eager" decoding="async">' +
       '<span class="archive-number">' + photoNumber(index) + '</span>' +
       '<span class="archive-photo-caption"><span class="archive-photo-year">' + photo.year + '</span><strong>' + photo.title + '</strong><span class="archive-photo-action">再次轻点，查看现场影像　↗</span></span>';
     card.addEventListener('pointerenter', () => card.classList.add('is-preview'));
@@ -3276,6 +3373,7 @@ function renderCurrentFilmstrip(){
       card.scrollIntoView({behavior:'smooth', block:'nearest', inline:'nearest'});
     });
     host.appendChild(card);
+    registerProgressiveImages(card);
   });
 }
 renderCurrentFilmstrip();
@@ -3331,9 +3429,9 @@ function renderCompareFilmstrip(){
     const frame=document.createElement('span');
     frame.className='compare-image';
     if(pair.oldSrc){
-      frame.innerHTML='<img class="compare-half old-photo" src="'+pair.oldSrc+'" alt="" loading="lazy"><img class="compare-half new-photo" src="'+pair.newSrc+'" alt="" loading="lazy"><span class="compare-split-line" aria-hidden="true"><i>↔</i></span><span class="compare-photo-tag old-tag">旧照 <b>'+pair.oldDate+'</b></span><span class="compare-photo-tag new-tag">今景 <b>'+pair.newDate+'</b></span>';
+      frame.innerHTML='<img class="compare-half old-photo progressive-image" src="'+thumbFor(pair.oldSrc)+'" data-full-src="'+pair.oldSrc+'" alt="" loading="eager"><img class="compare-half new-photo progressive-image" src="'+thumbFor(pair.newSrc)+'" data-full-src="'+pair.newSrc+'" alt="" loading="eager"><span class="compare-split-line" aria-hidden="true"><i>↔</i></span><span class="compare-photo-tag old-tag">旧照 <b>'+pair.oldDate+'</b></span><span class="compare-photo-tag new-tag">今景 <b>'+pair.newDate+'</b></span>';
     }else{
-      frame.innerHTML='<img class="compare-half site-photo" src="'+pair.newSrc+'" alt="" loading="lazy"><span class="compare-photo-tag site-tag">现场 <b>'+pair.newDate+'</b></span>';
+      frame.innerHTML='<img class="compare-half site-photo progressive-image" src="'+thumbFor(pair.newSrc)+'" data-full-src="'+pair.newSrc+'" alt="" loading="eager"><span class="compare-photo-tag site-tag">现场 <b>'+pair.newDate+'</b></span>';
     }
     photo.appendChild(frame);
     const foot=document.createElement('span');
@@ -3375,6 +3473,7 @@ function renderCompareFilmstrip(){
     caption.innerHTML='<span class="compare-caption-kicker">'+(pair.oldSrc?'旧时 × 此刻':'今日现场')+'</span><strong>'+pair.title+'</strong><span class="compare-caption-note">'+(pair.oldSrc?pair.oldDate+'　/　'+pair.newDate:'留住街巷此刻 · 暂无对应旧照')+'</span>';
     article.appendChild(caption);
     host.appendChild(article);
+    registerProgressiveImages(article);
     if(observer)observer.observe(article);else article.classList.add('is-revealed');
   });
 }
@@ -3394,6 +3493,8 @@ function roundCanvasRect(ctx,x,y,w,h,r){
   ctx.beginPath();ctx.roundRect(x,y,w,h,r);
 }
 renderCompareFilmstrip();
+registerProgressiveImages(document);
+startProgressiveLoading();
 
 let cur = null;
 const modal = document.getElementById('modal');
@@ -3413,10 +3514,9 @@ function addModalPhoto(grid, src, title, caption){
   const figure = document.createElement('figure');
   figure.className = 'modal-photo';
   const img = document.createElement('img');
-  img.src = src;
   img.alt = title;
-  img.loading = 'lazy';
   img.decoding = 'async';
+  registerProgressiveImage(img, src);
   const cap = document.createElement('figcaption');
   cap.textContent = title;
   const small = document.createElement('small');
@@ -3439,7 +3539,8 @@ function addComparePair(grid, p){
   images.className = 'pair-images';
   const oldFigure = document.createElement('figure');
   const oldImg = document.createElement('img');
-  oldImg.src = p.oldSrc; oldImg.alt = p.title + ' 老图片'; oldImg.loading = 'lazy'; oldImg.decoding = 'async';
+  oldImg.alt = p.title + ' 老图片'; oldImg.decoding = 'async';
+  registerProgressiveImage(oldImg, p.oldSrc);
   oldFigure.appendChild(oldImg);
   const oldCap = document.createElement('figcaption');
   oldCap.textContent = '老图片';
@@ -3447,7 +3548,8 @@ function addComparePair(grid, p){
   oldFigure.addEventListener('click', () => openLightbox(p.oldSrc, p.title + '　老图片'));
   const newFigure = document.createElement('figure');
   const newImg = document.createElement('img');
-  newImg.src = p.newSrc; newImg.alt = p.title + ' 新照片'; newImg.loading = 'lazy'; newImg.decoding = 'async';
+  newImg.alt = p.title + ' 新照片'; newImg.decoding = 'async';
+  registerProgressiveImage(newImg, p.newSrc);
   newFigure.appendChild(newImg);
   const newCap = document.createElement('figcaption');
   newCap.textContent = '新照片';
