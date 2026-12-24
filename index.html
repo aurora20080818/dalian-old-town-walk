@@ -2999,11 +2999,9 @@ function waitForThumbnail(job){
   return new Promise(resolve => {
     const probe = job.el;
     let settled = false;
-    let timer = 0;
-    const done = () => { if(settled) return; settled = true; clearTimeout(timer); resolve(); };
+    const done = () => { if(settled) return; settled = true; resolve(); };
     probe.addEventListener('load', done, {once:true});
     probe.addEventListener('error', done, {once:true});
-    timer = setTimeout(done, 15000);
     if(probe.complete && (probe.naturalWidth || job.thumb === job.fullSrc)) done();
   });
 }
@@ -3029,7 +3027,10 @@ function loadProgressiveFull(job){
     if(image.dataset.progressiveToken !== job.token){ finish(false); return; }
     image.addEventListener('load', () => finish(true), {once:true});
     image.addEventListener('error', () => finish(false), {once:true});
-    timer = setTimeout(() => finish(false), 30000);
+    timer = setTimeout(() => {
+      if(!settled && image.dataset.progressiveToken === job.token) image.src = job.thumb;
+      finish(false);
+    }, 30000);
     image.src = job.fullSrc;
     if(image.complete && image.naturalWidth) finish(true);
   });
