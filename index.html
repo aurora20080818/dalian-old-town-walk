@@ -3022,6 +3022,8 @@ function loadProgressiveFull(job){
       clearTimeout(timer);
       if(success && image.dataset.progressiveToken === job.token) image.classList.add('is-full');
       job.done = true;
+      job.success = success;
+      job.resolveFull(success);
       resolve();
     };
     if(image.dataset.progressiveToken !== job.token){ finish(false); return; }
@@ -3054,7 +3056,11 @@ function registerProgressiveImage(el, fullSrc){
   el.classList.add('progressive-image');
   el.loading = 'eager';
   el.src = thumb;
-  const job = {el, fullSrc, thumb, token, queued:false, done:false};
+  let resolveFull;
+  const job = {el, fullSrc, thumb, token, queued:false, done:false, success:false,
+    promise:new Promise(resolve => { resolveFull = resolve; }), resolveFull:null};
+  job.resolveFull = resolveFull;
+  el._progressiveJob = job;
   if(progressiveStarted) waitForThumbnail(job).then(() => queueProgressiveFull(job));
   else progressiveJobs.push(job);
 }
@@ -3062,6 +3068,22 @@ function registerProgressiveImages(root){
   if(!root) return;
   root.querySelectorAll('img[data-full-src]').forEach(img => registerProgressiveImage(img, img.dataset.fullSrc));
 }
+
+function progressiveImagesFor(src){
+  return [...document.querySelectorAll('img[data-full-src]')].filter(image => image.dataset.fullSrc === src);
+}
+function ensureProgressiveFull(src){
+  const images = progressiveImagesFor(src);
+  const ready = images.find(image => image.classList.contains('is-full') && image.complete && image.naturalWidth);
+  if(ready) return Promise.resolve(true);
+  const jobs = images.map(image => image._progressiveJob).filter(Boolean);
+  const job = jobs.find(item => !item.done) || jobs[0];
+  if(!job) return Promise.resolve(true);
+  if(job.done) return Promise.resolve(!!job.success);
+  if(progressiveStarted) queueProgressiveFull(job);
+  return job.promise;
+}
+
 async function startProgressiveLoading(){
   let covered = 0;
   while(covered < progressiveJobs.length){
@@ -3482,7 +3504,10 @@ function renderCompareFilmstrip(){
     if(observer)observer.observe(article);else article.classList.add('is-revealed');
   });
 }
-function decodePhoto(src){
+async function decodePhoto(src){
+  const ready = await ensureProgressiveFull(src);
+  const existing = progressiveImagesFor(src).find(image => image.classList.contains('is-full') && image.complete && image.naturalWidth);
+  if(existing && ready) return existing;
   return new Promise((resolve,reject)=>{
     const image=new Image();
     image.onload=()=>resolve(image);image.onerror=reject;image.src=src;
@@ -3652,10 +3677,16 @@ document.getElementById('mx').onclick = () => modal.classList.remove('on');
 modal.onclick = e => { if(e.target === modal) modal.classList.remove('on'); };
 
 /* ---------- 灯箱 ---------- */
-function openLightbox(src, cap){
-  document.getElementById('lbimg').src = src;
+let lightboxRequest = 0;
+async function openLightbox(src, cap){
+  const request = ++lightboxRequest;
+  const image = progressiveImagesFor(src)[0];
+  const lbimg = document.getElementById('lbimg');
+  lbimg.src = image ? (image.currentSrc || image.src) : thumbFor(src);
   document.getElementById('lbcap').textContent = cap + '　｜　来源：项目素材与公开历史影像';
   document.getElementById('lb').classList.add('on');
+  const ready = await ensureProgressiveFull(src);
+  if(request === lightboxRequest && ready) lbimg.src = src;
 }
 document.getElementById('lbclose').onclick = () => document.getElementById('lb').classList.remove('on');
 document.getElementById('lb').onclick = e => { if(e.target.id === 'lb') document.getElementById('lb').classList.remove('on'); };
