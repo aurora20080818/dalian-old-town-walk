@@ -3068,8 +3068,11 @@ async function startProgressiveLoading(){
     await Promise.all(batch.map(waitForThumbnail));
     covered += batch.length;
   }
+  const initial = progressiveJobs.splice(0);
+  const rank = job => job.el.classList.contains('base') ? 0 : (job.el.classList.contains('pin-photo') ? 1 : 2);
+  initial.sort((a,b) => rank(a) - rank(b));
   progressiveStarted = true;
-  progressiveJobs.forEach(queueProgressiveFull);
+  initial.forEach(queueProgressiveFull);
 }
 
 /* ---------- 新照片：存本机浏览器 ---------- */
@@ -3122,6 +3125,7 @@ function paintPin(el, id){
     el.style.backgroundImage='';
     el.innerHTML='';
     const photo = document.createElement('img');
+    photo.className = 'pin-photo';
     photo.alt = '';
     photo.setAttribute('aria-hidden', 'true');
     photo.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit;pointer-events:none';
